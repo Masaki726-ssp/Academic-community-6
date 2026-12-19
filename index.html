@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Smart OMR Studio — ระบบสร้างกระดาษคำตอบและตรวจข้อสอบ OMR ออนไลน์</title>
+
+  <!-- Google Fonts: Prompt & Sarabun -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Custom Academic Red-Gold Styles & Print Media Queries -->
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!-- External Libraries via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- OpenCV.js โหลดแบบ async เสริมประสิทธิภาพ Perspective Transform (Canvas CV ทำงานได้ทันทีโดยไม่ต้องรอ) -->
+  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+</head>
+<body>
+
+  <!-- ================= HEADER ================= -->
+  <header class="app-header no-print">
+    <div class="max-w-7xl mx-auto px-4 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-amber-400 text-red-900 flex items-center justify-center font-heading font-bold text-xl shadow">
+          OMR
+        </div>
+        <div>
+          <h1 class="font-heading text-lg md:text-xl font-bold leading-tight text-white">
+            Smart OMR Studio
+          </h1>
+          <p class="text-xs text-amber-100/90">
+            ระบบสร้างกระดาษคำตอบและตรวจข้อสอบอัจฉริยะ (Serverless • GitHub Pages Ready)
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="globalExamSelect" class="text-xs md:text-sm bg-white/95 text-slate-900 font-medium rounded-lg px-3 py-2 border border-amber-300 max-w-[260px]"></select>
+        <button type="button" onclick="OMRApp.exportJSONBackup()" class="text-xs bg-amber-400 hover:bg-amber-300 text-red-950 font-heading font-semibold px-3 py-2 rounded-lg transition">
+          สำรอง JSON
+        </button>
+        <label class="text-xs bg-white/15 hover:bg-white/25 text-white font-heading font-medium px-3 py-2 rounded-lg cursor-pointer border border-white/25">
+          นำเข้า JSON
+          <input id="jsonBackupInput" type="file" accept=".json" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= DESKTOP TABS ================= -->
+  <nav class="no-print max-w-7xl mx-auto px-4 pt-4 hidden md:flex items-center gap-2.5 overflow-x-auto">
+    <button type="button" class="nav-tab active" data-tab="exams">1. จัดการชุดข้อสอบ &amp; เฉลย</button>
+    <button type="button" class="nav-tab" data-tab="sheet">2. ออกแบบ &amp; พิมพ์กระดาษคำตอบ</button>
+    <button type="button" class="nav-tab" data-tab="scanner">3. สแกนตรวจข้อสอบ (OMR)</button>
+    <button type="button" class="nav-tab" data-tab="analytics">4. รายงานผล &amp; วิเคราะห์ข้อสอบ</button>
+  </nav>
+
+  <!-- ================= MAIN CONTENT ================= -->
+  <main class="max-w-7xl mx-auto px-4 py-5 space-y-6">
+
+    <!-- ==================== TAB 1: EXAMS & ANSWER KEY ==================== -->
+    <section id="tab-exams" class="tab-section space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- ฟอร์มสร้าง/แก้ไขชุดข้อสอบ -->
+        <div id="examEditorCard" class="lg:col-span-7 card p-5 space-y-5">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h2 id="examEditorHeading" class="font-heading text-lg font-bold text-red-900">สร้างชุดข้อสอบใหม่</h2>
+            <button type="button" onclick="OMRApp.resetExamEditor()" class="text-xs text-slate-600 hover:text-red-700 font-medium underline">
+              + ล้างฟอร์มสร้างใหม่
+            </button>
+          </div>
+
+          <form id="examEditorForm" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="sm:col-span-2">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">ชื่อชุดข้อสอบ / หัวข้อการสอบ *</label>
+                <input id="examTitleInput" type="text" required placeholder="เช่น แบบทดสอบโครงการสังคมวิชาการ ระดับมัธยมศึกษา"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-red-700" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">รายวิชา</label>
+                <input id="examSubjectInput" type="text" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">ระดับชั้น</label>
+                <input id="examGradeInput" type="text" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">ภาคเรียน / ปีการศึกษา</label>
+                <input id="examTermInput" type="text" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">จำนวนข้อ (1–100 ข้อ)</label>
+                <div class="flex gap-1.5">
+                  <input id="examTotalQInput" type="number" min="1" max="100" value="40"
+                    class="w-24 px-3 py-2 rounded-lg border border-slate-300 text-sm font-bold text-center" />
+                  <div class="flex flex-wrap gap-1 items-center">
+                    <button type="button" onclick="document.getElementById('examTotalQInput').value=20;OMRApp.setDraftWeight(0,0);document.getElementById('examTotalQInput').dispatchEvent(new Event('change'))" class="px-2 py-1 text-xs rounded bg-slate-100 hover:bg-red-100">20</button>
+                    <button type="button" onclick="document.getElementById('examTotalQInput').value=40;document.getElementById('examTotalQInput').dispatchEvent(new Event('change'))" class="px-2 py-1 text-xs rounded bg-slate-100 hover:bg-red-100">40</button>
+                    <button type="button" onclick="document.getElementById('examTotalQInput').value=60;document.getElementById('examTotalQInput').dispatchEvent(new Event('change'))" class="px-2 py-1 text-xs rounded bg-slate-100 hover:bg-red-100">60</button>
+                    <button type="button" onclick="document.getElementById('examTotalQInput').value=67;document.getElementById('examTotalQInput').dispatchEvent(new Event('change'))" class="px-2 py-1 text-xs rounded bg-amber-100 text-amber-900 font-semibold">67</button>
+                    <button type="button" onclick="document.getElementById('examTotalQInput').value=100;document.getElementById('examTotalQInput').dispatchEvent(new Event('change'))" class="px-2 py-1 text-xs rounded bg-slate-100 hover:bg-red-100">100</button>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">จำนวนตัวเลือก</label>
+                <select id="examChoicesInput" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm">
+                  <option value="4">4 ตัวเลือก (ก–ง / A–D)</option>
+                  <option value="5">5 ตัวเลือก (ก–จ / A–E)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">รูปแบบอักษรตัวเลือก</label>
+                <select id="examChoiceStyleInput" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm">
+                  <option value="TH">ภาษาไทย (ก ข ค ง จ)</option>
+                  <option value="EN">ภาษาอังกฤษ (A B C D E)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">ช่องฝนรหัส/เลขที่นักเรียน</label>
+                <select id="examIdDigitsInput" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm">
+                  <option value="5">รหัสนักเรียน 5 หลัก (00000–99999)</option>
+                  <option value="2">เลขที่ 2 หลัก (00–99)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">คะแนนเริ่มต้นต่อข้อ</label>
+                <input id="examScorePerItemInput" type="number" min="0.5" max="100" step="0.5" value="1"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+              </div>
+            </div>
+
+            <!-- เงื่อนไขการตรวจ -->
+            <div class="flex flex-wrap gap-4 p-3 rounded-lg bg-amber-50/70 border border-amber-200 text-xs text-slate-700">
+              <label class="inline-flex items-center gap-2 cursor-pointer">
+                <input id="ruleMultiMarkZero" type="checkbox" checked class="accent-red-700 w-4 h-4" />
+                <span>ฝนเกิน 1 วง ได้ 0 คะแนน</span>
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer">
+                <input id="ruleBlankZero" type="checkbox" checked class="accent-red-700 w-4 h-4" />
+                <span>เว้นว่าง ได้ 0 คะแนน</span>
+              </label>
+            </div>
+
+            <!-- Smart Answer Key Import (PDF & Textarea) -->
+            <div class="p-4 rounded-xl bg-red-50/60 border border-red-200 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-heading text-sm font-bold text-red-900">Smart Answer Key Import (ดึงเฉลยอัตโนมัติ)</h3>
+                <label class="btn-gold text-xs py-1.5 px-3 cursor-pointer">
+                  อัปโหลดไฟล์ PDF เฉลย (เช่น Exam_KEY.pdf)
+                  <input id="examPdfFileInput" type="file" accept=".pdf" class="hidden" />
+                </label>
+              </div>
+              <textarea id="smartKeyTextarea" rows="3"
+                placeholder="วางข้อความเฉลยได้ทุกรูปแบบ เช่น:&#10;1.ก 2.ข 3.ค 4.ง หรือ 1) A 2) B 3-C หรือ 1ก2ข3ค หรือวางข้อความจากไฟล์เฉลยโครงการสังคมวิชาการ"
+                class="w-full p-2.5 rounded-lg border border-red-200 bg-white text-xs font-mono focus:outline-none focus:border-red-700"></textarea>
+              <div class="flex justify-end">
+                <button type="button" onclick="OMRApp.applySmartKeyImport()" class="btn-secondary text-xs py-1.5 px-3">
+                  แปลงข้อความเป็นเฉลยอัตโนมัติ
+                </button>
+              </div>
+            </div>
+
+            <!-- ตารางเฉลยรายข้อ + น้ำหนักคะแนน -->
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-heading text-sm font-bold text-slate-800">ตารางเฉลยและน้ำหนักคะแนนรายข้อ</span>
+                <span id="answerKeyCountBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-red-100 text-red-800">กรอกเฉลยแล้ว 0 / 40 ข้อ</span>
+              </div>
+              <div id="answerKeyGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1"></div>
+            </div>
+
+            <div class="pt-2 flex justify-end gap-2">
+              <button type="submit" class="btn-primary w-full sm:w-auto">บันทึกชุดข้อสอบและเฉลย</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- รายการชุดข้อสอบที่บันทึกไว้ -->
+        <div class="lg:col-span-5 card p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h2 class="font-heading text-lg font-bold text-slate-900">ชุดข้อสอบทั้งหมดในเครื่อง</h2>
+            <span class="text-xs text-slate-500">เก็บข้อมูลใน LocalStorage</span>
+          </div>
+          <div id="examListContainer" class="space-y-3"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: ANSWER SHEET DESIGNER ==================== -->
+    <section id="tab-sheet" class="tab-section hidden space-y-4">
+      <div class="no-print card p-4 flex flex-wrap items-end justify-between gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1 min-w-[260px]">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">เลือกชุดข้อสอบ</label>
+            <select id="sheetExamSelect" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">ขนาดกระดาษพิมพ์</label>
+            <select id="sheetPaperSizeSelect" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm">
+              <option value="A4">A4 มาตรฐาน (1 ใบต่อแผ่น)</option>
+              <option value="A5">A5 ประหยัดกระดาษ (2 ใบต่อ 1 แผ่น A4 แนวนอน)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">ชื่อหน่วยงาน/โรงเรียนบนหัวกระดาษ</label>
+            <input id="sheetOrgNameInput" type="text" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input id="sheetShowQRCheckbox" type="checkbox" checked class="accent-red-700 w-4 h-4" />
+            <span>แสดง QR รหัสชุดข้อสอบ</span>
+          </label>
+          <button type="button" onclick="SheetGenerator.printSheet()" class="btn-primary">
+            พิมพ์ / บันทึกเป็น PDF
+          </button>
+        </div>
+      </div>
+
+      <div class="sheet-preview-wrapper">
+        <div id="sheetPreviewContainer"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: OMR SCANNER & GRADER ==================== -->
+    <section id="tab-scanner" class="tab-section hidden space-y-5">
+      <div class="card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="font-heading text-lg font-bold text-red-900">สแกนตรวจข้อสอบ OMR</h2>
+            <span id="cvEngineBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">Canvas CV พร้อมใช้งาน</span>
+          </div>
+          <p id="scannerActiveExamInfo" class="text-xs text-slate-600 mt-1"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="scannerExamSelect" class="px-3 py-2 rounded-lg border border-slate-300 text-sm"></select>
+          <select id="scannerPaperSizeSelect" class="px-3 py-2 rounded-lg border border-slate-300 text-sm">
+            <option value="A4">กระดาษ A4</option>
+            <option value="A5">กระดาษ A5</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- ฝั่งซ้าย: กล้องสด + ปุ่มควบคุม + อัปโหลดหลายรูป -->
+        <div class="lg:col-span-7 card p-4 space-y-4">
+          <div class="scanner-stage">
+            <video id="cameraVideo" autoplay playsinline muted></video>
+            <canvas id="liveOverlayCanvas"></canvas>
+            <div id="scannerStatusPill" class="scanner-status-pill hidden">กำลังหาจุดมาร์ก 0/4 มุม</div>
+            <div id="cameraPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 text-slate-300">
+              <div class="w-16 h-16 rounded-2xl bg-white/10 flex items-center justify-center mb-3 text-amber-400 font-heading font-bold text-2xl">
+                CAM
+              </div>
+              <p class="font-heading font-semibold text-white">กด "เปิดกล้องสด" เพื่อสแกนกระดาษคำตอบ</p>
+              <p class="text-xs text-slate-400 mt-1 max-w-sm">
+                จัดกระดาษให้เห็นสี่เหลี่ยมสีดำครบทั้ง 4 มุมภายในกรอบ เมื่อกรอบเปลี่ยนเป็นสีเขียวระบบจะสแกนให้อัตโนมัติ
+              </p>
+            </div>
+          </div>
+
+          <!-- ปุ่มขนาดใหญ่สำหรับใช้งานบนมือถือ -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button id="btnStartCamera" type="button" onclick="OMRApp.startScannerCameraUI()" class="btn-primary py-3 text-base">
+              เปิดกล้องสด (จับ 4 มุมอัตโนมัติ)
+            </button>
+            <button id="btnCaptureNow" type="button" onclick="OMRApp.captureAndGradeFromVideo()" class="btn-gold py-3 text-base hidden">
+              กดถ่ายและตรวจทันที
+            </button>
+            <button id="btnStopCamera" type="button" onclick="OMRApp.stopScannerCameraUI()" class="btn-secondary py-3 text-base hidden">
+              ปิดกล้อง
+            </button>
+            <label class="btn-secondary py-3 text-base cursor-pointer">
+              อัปโหลดรูปภาพ (เลือกได้หลายรูป)
+              <input id="batchPhotoInput" type="file" accept="image/*" multiple class="hidden" />
+            </label>
+          </div>
+
+          <!-- ตัวปรับความไวดินสอ/แสงเงา -->
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+            <div class="flex items-center justify-between">
+              <label class="font-semibold text-slate-700">ความไวรอยฝนดินสอ (Fill Threshold): <span id="fillThresholdVal" class="text-red-800 font-bold">36%</span></label>
+              <span class="text-slate-400">ดินสอจางปรับลง / เข้มปรับขึ้น</span>
+            </div>
+            <input id="fillThresholdSlider" type="range" min="18" max="65" value="36" class="w-full" />
+
+            <div class="flex items-center justify-between pt-1">
+              <label class="font-semibold text-slate-700">ชดเชยแสงและเงา (Adaptive Offset): <span id="adaptiveOffsetVal" class="text-red-800 font-bold">12</span></label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                <input id="autoScanCheckbox" type="checkbox" checked class="accent-red-700 w-4 h-4" />
+                <span>สแกนอัตโนมัติเมื่อล็อก 4 มุม</span>
+              </label>
+            </div>
+            <input id="adaptiveOffsetSlider" type="range" min="4" max="26" value="12" class="w-full" />
+          </div>
+        </div>
+
+        <!-- ฝั่งขวา: ภาพผลตรวจ Overlay + Manual Override ก่อนบันทึก -->
+        <div class="lg:col-span-5 card p-4 space-y-4">
+          <h3 class="font-heading text-base font-bold text-slate-900 border-b border-slate-100 pb-2">
+            ผลการตรวจและตรวจสอบความถูกต้อง
+          </h3>
+
+          <div id="scanResultPanel" class="hidden space-y-4">
+            <!-- สรุปคะแนนทันที -->
+            <div class="p-4 rounded-xl bg-gradient-to-r from-red-900 to-red-700 text-white flex items-center justify-between">
+              <div>
+                <div class="text-xs text-amber-200">คะแนนที่ตรวจได้</div>
+                <div id="scanScoreDisplay" class="font-heading text-3xl font-bold">0 / 0</div>
+                <div id="scanBreakdownDisplay" class="text-xs text-red-100 mt-1"></div>
+              </div>
+              <div id="scanPercentDisplay" class="font-heading text-2xl font-bold px-3 py-1.5 rounded-xl bg-amber-400 text-red-950">0%</div>
+            </div>
+
+            <!-- ข้อมูลนักเรียน (แก้ไขได้ก่อนบันทึก) -->
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">รหัส/เลขที่</label>
+                <input id="overrideStudentId" type="text" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm font-mono font-bold" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">ชื่อ-นามสกุล</label>
+                <input id="overrideStudentName" type="text" placeholder="ระบุชื่อนักเรียน" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">ห้อง/กลุ่ม</label>
+                <input id="overrideClassroom" type="text" placeholder="เช่น ม.3/1" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm" />
+              </div>
+            </div>
+
+            <!-- ภาพดัดตรงพร้อมวงกลมซ้อนทับ -->
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap gap-2 text-[11px] font-medium">
+                <span class="px-2 py-0.5 rounded bg-green-100 text-green-800">เขียว = ถูก</span>
+                <span class="px-2 py-0.5 rounded bg-red-100 text-red-800">แดง = ผิด</span>
+                <span class="px-2 py-0.5 rounded bg-blue-100 text-blue-800">น้ำเงิน = เฉลยที่ถูก</span>
+                <span class="px-2 py-0.5 rounded bg-orange-100 text-orange-800">ส้ม = ฝนเกิน/ว่าง</span>
+              </div>
+              <img id="gradedPreviewImg" alt="Graded OMR Sheet" class="w-full rounded-lg border border-slate-200 shadow-sm" />
+            </div>
+
+            <!-- แก้ไขคำตอบรายข้อ (Manual Override) -->
+            <div class="space-y-1.5">
+              <div class="text-xs font-heading font-bold text-slate-700">แก้ไขคำตอบรายข้อด้วยตนเอง (Manual Override)</div>
+              <div id="manualOverrideGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-56 overflow-y-auto pr-1"></div>
+            </div>
+
+            <button type="button" onclick="OMRApp.savePendingScanResult()" class="btn-primary w-full py-3 text-base">
+              ยืนยันและบันทึกคะแนนนักเรียนคนนี้
+            </button>
+          </div>
+
+          <div class="text-xs text-slate-500 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+            <strong>เคล็ดลับการสแกนให้แม่นยำ:</strong> วางกระดาษบนพื้นสีเข้มกว่ากระดาษ เปิดไฟสว่างสม่ำเสมอ ให้เห็นสี่เหลี่ยมดำ 4 มุมชัดเจน และหลีกเลี่ยงเงามือพาดทับวงกลมคำตอบ
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: RESULTS & ANALYTICS ==================== -->
+    <section id="tab-analytics" class="tab-section hidden space-y-5">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="font-heading text-lg font-bold text-red-900">รายงานผลและวิเคราะห์ข้อสอบ</h2>
+          <select id="analyticsExamSelect" class="px-3 py-1.5 rounded-lg border border-slate-300 text-sm"></select>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="btn-secondary text-xs py-2 px-3 cursor-pointer">
+            นำเข้ารายชื่อนักเรียน (Excel/CSV)
+            <input id="studentRosterInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+          </label>
+          <button type="button" onclick="OMRApp.triggerExportCSV()" class="btn-secondary text-xs py-2 px-3">
+            ส่งออก CSV
+          </button>
+          <button type="button" onclick="OMRApp.triggerExportExcel()" class="btn-gold text-xs py-2 px-3">
+            ส่งออก Excel (.xlsx 2 ชีต)
+          </button>
+        </div>
+      </div>
+
+      <!-- สถิติภาพรวม -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="card p-4 border-l-4 border-l-red-800">
+          <div class="text-xs text-slate-500">จำนวนผู้เข้าสอบ (N)</div>
+          <div id="statN" class="font-heading text-2xl font-bold text-slate-900 mt-1">0</div>
+        </div>
+        <div class="card p-4 border-l-4 border-l-amber-500">
+          <div class="text-xs text-slate-500">คะแนนเฉลี่ย (x̄)</div>
+          <div id="statMean" class="font-heading text-2xl font-bold text-red-800 mt-1">0</div>
+        </div>
+        <div class="card p-4 border-l-4 border-l-slate-700">
+          <div class="text-xs text-slate-500">ส่วนเบี่ยงเบนมาตรฐาน (S.D.)</div>
+          <div id="statSD" class="font-heading text-2xl font-bold text-slate-900 mt-1">0</div>
+        </div>
+        <div class="card p-4 border-l-4 border-l-green-600">
+          <div class="text-xs text-slate-500">สูงสุด / ต่ำสุด (Max / Min)</div>
+          <div id="statMaxMin" class="font-heading text-2xl font-bold text-green-700 mt-1">0 / 0</div>
+        </div>
+      </div>
+
+      <!-- กราฟ Chart.js -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="card p-4">
+          <h3 class="font-heading text-sm font-bold text-slate-800 mb-3">การกระจายตัวของคะแนน (Score Histogram)</h3>
+          <div class="h-64"><canvas id="scoreHistogramCanvas"></canvas></div>
+        </div>
+        <div class="card p-4">
+          <h3 class="font-heading text-sm font-bold text-slate-800 mb-3">ร้อยละผู้ตอบถูกรายข้อ (ค่าความยากง่าย p)</h3>
+          <div class="h-64"><canvas id="itemPChartCanvas"></canvas></div>
+        </div>
+      </div>
+
+      <!-- ตารางคะแนนนักเรียน -->
+      <div class="card p-4 space-y-3">
+        <h3 class="font-heading text-base font-bold text-slate-900">ตารางสรุปคะแนนนักเรียน</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 text-xs">
+                <th class="py-2.5 px-3">#</th>
+                <th class="py-2.5 px-3">รหัส/เลขที่</th>
+                <th class="py-2.5 px-3">ชื่อ-นามสกุล</th>
+                <th class="py-2.5 px-3">ห้อง/กลุ่ม</th>
+                <th class="py-2.5 px-3 text-right">คะแนน</th>
+                <th class="py-2.5 px-3 text-right">ร้อยละ</th>
+                <th class="py-2.5 px-3 text-right">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="resultsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ตารางวิเคราะห์ข้อสอบรายข้อ -->
+      <div class="card p-4 space-y-3">
+        <div>
+          <h3 class="font-heading text-base font-bold text-slate-900">การวิเคราะห์ข้อสอบรายข้อ (Item Analysis: ค่าความยากง่าย p และอำนาจจำแนก r)</h3>
+          <p class="text-xs text-slate-500">คำนวณค่าอำนาจจำแนก r ด้วยวิธีกลุ่มสูง-กลุ่มต่ำ 27% เมื่อมีผู้เข้าสอบตั้งแต่ 4 คนขึ้นไป</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead id="itemAnalysisHead"></thead>
+            <tbody id="itemAnalysisBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= MOBILE BOTTOM NAV ================= -->
+  <nav class="mobile-bottom-nav no-print">
+    <button type="button" class="mobile-nav-btn active" data-tab="exams">
+      <span class="text-base font-bold">1</span>
+      <span>ชุดข้อสอบ</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="sheet">
+      <span class="text-base font-bold">2</span>
+      <span>กระดาษคำตอบ</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="scanner">
+      <span class="text-base font-bold">3</span>
+      <span>สแกน OMR</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="analytics">
+      <span class="text-base font-bold">4</span>
+      <span>วิเคราะห์ผล</span>
+    </button>
+  </nav>
+
+  <!-- Application Modules -->
+  <script src="js/sheet-generator.js"></script>
+  <script src="js/omr-engine.js"></script>
+  <script src="js/analytics.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
